@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Read-only jev-router report: chat observations and Kanban decisions joined with card outcomes.
+
+No API calls, no task text. Usage: python3 report.py [--root HERMES_ROOT] [--board B] [--store PATH] [--json|--rows]
+"""
+import argparse
+from collections import Counter
+from contextlib import closing
+import csv
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+from shadow import aggregate_calls, default_store_path
+from kanban_router import load_settings
+from policy import PLUGIN_ID, SINGLE_FAMILY, root_of
+
+
+def collect(root, profiles=(), since=0):
+    homes = [('default', root)]
+    directory = root / 'profiles'
+    if directory.is_dir():
+        homes += [(p.name, p) for p in sorted(directory.iterdir()) if p.is_dir() and (p / 'config.yaml').exists()]
+    rows, errors = [], []
+    for name, home in homes:
+        if profiles and name not in profiles:
+            continue
+        path = home / 'plugin-data' / PLUGIN_ID / 'shadow.sqlite3'
+        if not path.is_file():
+            continue
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+                db.row_factory = sqlite3.Row
+                for stored in db.execute('SELECT data FROM turns WHERE started >= ? ORDER BY started', (since,)):
+                    row = json.loads(stored['data'])
+                    row['profile'] = name
+                    calls = [dict(json.loads(c['data']), request_id=c['request_id']) for c in db.execute(
+                        'SELECT request_id, data FROM calls WHERE session_id=? AND turn_id=? ORDER BY rowid',
+                        (row['session_id'], row['turn_id']))]
+                    row.update(aggregate_calls(calls))
+                    rows.append(row)
+        except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+            errors.append({'profile': name, 'error': type(exc).__name__})
+    return rows, errors
+
+
+def summarize(rows):
+    recommended = [r for r in rows if r.get('status') in ('recommended', 'reused')]
+    classified = [r for r in rows if r.get('status') == 'recommended']
+    model_pairs = [r for r in recommended if r.get('actual_first_model')]
+    reasoning_pairs = [r for r in recommended if r.get('actual_first_reasoning')]
+    confidences = sorted(r['confidence'] for r in classified if isinstance(r.get('confidence'), (int, float)))
+    per_profile = {}
+    for r in recommended:
+        per_profile.setdefault(r['profile'], Counter())[r.get('route')] += 1
+    return {'turns': len(rows), 'recommendations': len(classified),
+            'reused_followups': sum(r.get('status') == 'reused' for r in rows),
+            'statuses': dict(Counter(r.get('status', 'unknown') for r in rows)),
+            'routes': dict(Counter(r.get('route') for r in recommended)),
+            'routes_by_profile': {p: dict(c) for p, c in per_profile.items()},
+            'policy_revisions': dict(Counter(r.get('policy_revision', 'unversioned') for r in classified)),
+            'confidence_median': confidences[len(confidences) // 2] if confidences else None,
+            'confidence_below_0_6': sum(c < 0.6 for c in confidences),
+            'floor_applied': sum(r.get('floor_applied') is True for r in classified),
+            'model_comparisons': len(model_pairs),
+            'model_disagreements': sum(r['recommended_model'] != r['actual_first_model'] for r in model_pairs),
+            'reasoning_comparisons': len(reasoning_pairs),
+            'reasoning_disagreements': sum(r['recommended_reasoning'] != r['actual_first_reasoning'] for r in reasoning_pairs),
+            'final_hook_seen': sum(r.get('final_hook_seen') is True for r in rows),
+            'profiles': dict(Counter(r['profile'] for r in rows)),
+            'note': 'Observation only. Recommendations do not establish alternative runtime, quality or savings.'}
+
+
+def router_settings(root):
+    """Settings of the profile that runs the router loop (for default store path and board)."""
+    homes = ['default'] + sorted(p.name for p in (root / 'profiles').iterdir() if p.is_dir()) \
+        if (root / 'profiles').is_dir() else ['default']
+    for name in homes:
+        s = load_settings(root, name) or {}
+        if s.get('kanban_router') is True:
+            return s
+    return {}
+
+
+def kanban_outcomes(root, board='default', since=0, store=None):
+    """Join routing decisions with what actually happened on the card (read-only)."""
+    store = Path(store) if store else default_store_path(root)
+    board_db = root / 'kanban' / 'boards' / board / 'kanban.db'
+    if board == 'default' and not board_db.is_file():
+        board_db = root / 'kanban.db'
+    if not store.is_file() or not board_db.is_file():
+        return []
+    with closing(sqlite3.connect(store.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+        decisions = db.execute('SELECT task_id, assignee, status, data, created FROM decisions WHERE created >= ?',
+                               (since,)).fetchall()
+    rows = []
+    with closing(sqlite3.connect(board_db.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as kb:
+        for task_id, assignee, status, data, created in decisions:
+            d = json.loads(data)
+            task = kb.execute('SELECT status, started_at, completed_at FROM tasks WHERE id=?', (task_id,)).fetchone()
+            run_rows = kb.execute('SELECT id, outcome, started_at, ended_at FROM task_runs WHERE task_id=? '
+                                  'AND profile=? AND started_at >= ?', (task_id, assignee, int(created) - 5)).fetchall()
+            runs = [(o, s, e) for _, o, s, e in run_rows]
+            run_ids = [r[0] for r in run_rows]
+            # Failures/blocks only from THIS profile's runs; rework requests (raised in the reviewer's
+            # run) count against the implementer decisions, not against the review itself.
+            events = Counter()
+            if run_ids:
+                marks = ','.join('?' * len(run_ids))
+                events.update(k for (k,) in kb.execute(
+                    f'SELECT kind FROM task_events WHERE task_id=? AND run_id IN ({marks})', (task_id, *run_ids)))
+            rework = 0
+            if d.get('kanban_status') != 'review':
+                rework = kb.execute("SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind='changes_requested' "
+                                    'AND created_at >= ?', (task_id, int(created) - 5)).fetchone()[0]
+            durations = [e - s for _, s, e in runs if s and e]
+            rows.append({'task_id': task_id, 'assignee': assignee, 'decision': status, 'route': d.get('route'),
+                         'family': d.get('family'), 'stage': d.get('stage'),
+                         'family_confidence': d.get('family_confidence'),
+                         'family_default_applied': d.get('family_default_applied'),
+                         'model': d.get('recommended_model'), 'reasoning': d.get('recommended_reasoning'),
+                         'confidence': d.get('confidence'), 'policy_revision': d.get('policy_revision'),
+                         'card_status': task[0] if task else None, 'runs': len(runs),
+                         'run_outcomes': dict(Counter(o for o, _, _ in runs)),
+                         'work_seconds': sum(durations) if durations else None,
+                         'changes_requested': rework,
+                         'blocked': events.get('blocked', 0),
+                         'failures': sum(events.get(k, 0) for k in ('crashed', 'timed_out', 'gave_up', 'worker_lost'))})
+    return rows
+
+
+def summarize_kanban(rows):
+    groups = {}
+    for r in rows:
+        if r['decision'] not in ('applied', 'pinned'):
+            continue
+        label = (f"{r['route']}@{r['family']}" if r.get('family') not in (None, SINGLE_FAMILY)
+                 else (r['route'] or 'pinned'))
+        g = groups.setdefault(f"{r['assignee']} / {r.get('stage') or '-'} / {label}", [])
+        g.append(r)
+    out = {}
+    for name, items in sorted(groups.items()):
+        secs = sorted(r['work_seconds'] for r in items if r['work_seconds'] is not None)
+        out[name] = {'cards': len(items), 'done': sum(r['card_status'] == 'done' for r in items),
+                     'with_changes_requested': sum(r['changes_requested'] > 0 for r in items),
+                     'with_block': sum(r['blocked'] > 0 for r in items),
+                     'with_failure': sum(r['failures'] > 0 for r in items),
+                     'median_work_minutes': round(secs[len(secs) // 2] / 60, 1) if secs else None}
+    applied = [r for r in rows if r['decision'] == 'applied']
+    return {'decisions': dict(Counter(r['decision'] for r in rows)),
+            'families': dict(Counter(r.get('family') or 'legacy' for r in applied)),
+            'stages': dict(Counter(r.get('stage') or '-' for r in applied)),
+            'family_default_applied': sum(r.get('family_default_applied') is True for r in applied),
+            'by_profile_route': out}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=root_of(Path(os.environ.get('HERMES_HOME') or '~/.hermes').expanduser()),
+                        help='Hermes root (default: root of $HERMES_HOME or ~/.hermes)')
+    parser.add_argument('--profile', action='append', default=[])
+    parser.add_argument('--hours', type=float, default=0, help='0 = all retained observations')
+    parser.add_argument('--json', action='store_true', help='Machine-readable summary')
+    parser.add_argument('--rows', action='store_true', help='Include metadata records in JSON output')
+    parser.add_argument('--csv', type=Path, help='Export metadata only, no task text')
+    parser.add_argument('--board', help='Kanban board (default: kanban_board of the router profile)')
+    parser.add_argument('--store', type=Path, help='Decision store (default: kanban_routes_db of the router profile)')
+    args = parser.parse_args()
+    rows, errors = collect(args.root, args.profile, time.time() - args.hours * 3600 if args.hours > 0 else 0)
+    report = summarize(rows)
+    report['read_errors'] = errors
+    since = time.time() - args.hours * 3600 if args.hours > 0 else 0
+    try:
+        rs = router_settings(args.root)
+        kanban_rows = kanban_outcomes(args.root, args.board or rs.get('kanban_board') or 'default', since,
+                                      args.store or rs.get('kanban_routes_db'))
+    except sqlite3.Error as exc:
+        kanban_rows = []
+        errors.append({'kanban': type(exc).__name__})
+    report['kanban'] = summarize_kanban(kanban_rows)
+    if args.rows:
+        report['kanban_records'] = kanban_rows
+    if args.rows:
+        report['records'] = rows
+    if args.csv:
+        fields = ['profile', 'session_id', 'turn_id', 'platform', 'started', 'status', 'route',
+                  'actual_first_model', 'actual_first_reasoning', 'recommended_model', 'recommended_reasoning',
+                  'confidence', 'candidate_verified', 'classifier_ms', 'observed_seconds', 'actual_calls',
+                  'input_tokens', 'output_tokens', 'api_seconds', 'final_hook_seen']
+        args.csv.parent.mkdir(parents=True, exist_ok=True)
+        with args.csv.open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields, extrasaction='ignore')
+            writer.writeheader()
+            writer.writerows(rows)
+        args.csv.chmod(0o600)
+    if args.json or args.rows:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print('jev-router — typesafe/jev-1.13')
+        print(f"Anfragen: {report['turns']}; Empfehlungen: {report['recommendations']}; "
+              f"übernommene Folgenachrichten: {report['reused_followups']}")
+        print('Status: ' + json.dumps(report['statuses'], ensure_ascii=False))
+        print('Routen je Profil: ' + json.dumps(report['routes_by_profile'], ensure_ascii=False))
+        print(f"Konfidenz Median: {report['confidence_median']}; unter 0,6: {report['confidence_below_0_6']}; "
+              f"Untergrenze angewendet: {report['floor_applied']}")
+        print('Policy-Versionen: ' + json.dumps(report['policy_revisions'], ensure_ascii=False))
+        print(f"Modellabweichungen: {report['model_disagreements']}/{report['model_comparisons']}")
+        print(f"Reasoning-Abweichungen: {report['reasoning_disagreements']}/{report['reasoning_comparisons']}")
+        print('Profile: ' + json.dumps(report['profiles'], ensure_ascii=False))
+        k = report['kanban']
+        print('Kanban-Routing (aktiv): ' + json.dumps(k['decisions'], ensure_ascii=False))
+        print('  Familien: ' + json.dumps(k['families'], ensure_ascii=False) + f"; Default-Familie angewendet: {k['family_default_applied']}")
+        print('  Stufen: ' + json.dumps(k['stages'], ensure_ascii=False))
+        for name, g in k['by_profile_route'].items():
+            print(f"  {name}: {g['cards']} Karten, erledigt {g['done']}, Nacharbeit {g['with_changes_requested']}, "
+                  f"blockiert {g['with_block']}, Abbrüche {g['with_failure']}, Median Arbeitszeit {g['median_work_minutes']} min")
+        print(report['note'])
+        if errors:
+            print('Read errors: ' + json.dumps(errors))
+    return 1 if errors else 0
+
+if __name__ == '__main__':
+    raise SystemExit(main())

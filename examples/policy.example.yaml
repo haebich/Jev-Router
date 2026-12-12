@@ -1,0 +1,57 @@
+# Example jev-router policy (two families). Copy, adapt model ids to your subscriptions.
+policy_revision: 2026-01-01.r1
+kanban_routing: true
+kanban_board: default
+
+families:
+  - id: anthropic
+    description: >-
+      Claude: reading and reasoning over large existing codebases, convention-following multi-file
+      changes, careful reviews, writing and coordination.
+  - id: openai
+    description: >-
+      GPT (Codex): precise well-specified code edits, algorithms and calculations, tests, terminal work,
+      independent second opinion.
+default_family: anthropic
+family_min_confidence: 0.3
+
+routes:
+  - id: routine
+    description: Information only, no code or config change and no diagnosis.
+    models:
+      anthropic: {provider: anthropic, model: claude-haiku-5-5, reasoning: low}
+      openai: {provider: openai-codex, model: gpt-6.2-luna, reasoning: low}
+  - id: standard
+    description: One component, clear cause/change and acceptance criteria, no critical area.
+    models:
+      anthropic: {provider: anthropic, model: claude-sonnet-5-5, reasoning: medium}
+      openai: {provider: openai-codex, model: gpt-6.2-sol, reasoning: medium}
+  - id: deep
+    description: Several systems, critical area (payment, security, production), unknown root cause, non-trivial review.
+    models:
+      anthropic: {provider: anthropic, model: claude-opus-5-5, reasoning: high}
+      openai: {provider: openai-codex, model: gpt-6.2-sol, reasoning: high}
+
+rules:
+  - "Choose deep as soon as ANY deep criterion applies."
+  - "Routine never includes code or configuration changes."
+
+stages:
+  - id: review-a
+    match: '\bReview A\b'
+    families: [anthropic]
+    floor: standard
+  - id: review-b
+    match: '\bReview B\b'
+    families: [openai]
+    floor: standard
+  - id: release-gate
+    match: 'Release gate'
+    floor: standard
+
+profiles:
+  developer:
+    role: Implements features and fixes with tests.
+  reviewer:
+    role: Independent reviewer and tester.
+    floor_route: standard

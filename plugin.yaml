@@ -1,0 +1,113 @@
+name: jev-router
+version: 2.0.0
+requires_hermes: ">=0.22.5"
+description: "Routes Kanban cards to a model family, model and reasoning level chosen by typesafe/jev-1.13 (via OpenRouter), narrowed by profile policy and board stage rules. Human/agent pins always win. Chat turns: observation only. Sends bounded, redacted task excerpts; stores metadata, never task text."
+author: haebich
+license: MIT
+requires_env: []
+provides_hooks:
+  - pre_llm_call
+  - pre_api_request
+  - post_api_request
+  - api_request_error
+  - post_llm_call
+provides_middleware:
+  - llm_request
+config_schema:
+  enabled:
+    type: bool
+    label: Enabled
+    description: Plugin active for this profile (chat observation and, with kanban_routing, card routing).
+    default: true
+  policy_file:
+    type: str
+    label: Policy file
+    description: "Shared YAML policy for all profiles (families, routes, stages, rules; profiles.<name> for per-profile overrides). Relative paths resolve against the Hermes root. Settings set here override the file."
+  kanban_routing:
+    type: bool
+    label: Route this profile's Kanban cards
+    description: Cards assigned to this profile get model, provider and reasoning from the Jev decision before they start. Off = profile model.
+    default: false
+  kanban_router:
+    type: bool
+    label: Run the router loop
+    description: Enable in exactly one profile per board. Sweeps the board for new cards.
+    default: false
+  kanban_board:
+    type: str
+    label: Kanban board
+    description: Empty = the installation's current board.
+  kanban_router_interval_seconds:
+    type: number
+    label: Router interval (seconds)
+    default: 5
+  kanban_routes_db:
+    type: str
+    label: Decision store
+    description: Empty = <Hermes root>/plugin-data/jev-router/kanban_routes.sqlite3
+  families:
+    type: list
+    label: Model families
+    description: "List of {id, description}. Jev reads the description (strengths) when choosing a family. Empty = single family; routes may use the simple {model, provider, reasoning} form."
+  default_family:
+    type: str
+    label: Default family
+    description: Used when Jev has no clear family preference (confidence below family_min_confidence).
+  family_min_confidence:
+    type: number
+    label: Minimum family confidence
+    default: 0.3
+  family_rules:
+    type: list
+    label: Family selection rules
+  allowed_families:
+    type: list
+    label: Allowed families (profile)
+  routes:
+    type: list
+    label: Routes
+    description: "Ascending strength: {id, description, models: {<family>: {provider, model, reasoning}}}."
+  allowed_routes:
+    type: list
+    label: Allowed routes (profile)
+  floor_route:
+    type: str
+    label: Route floor (profile)
+  stages:
+    type: list
+    label: Stage rules (board)
+    description: "Router profile or policy file only: {id, match (regex on card title), families?, floor?, max_route?, assignees?}. First match wins."
+  role:
+    type: str
+    label: Profile role
+  rules:
+    type: list
+    label: Route rules
+    description: Shared rules (usually in the policy file).
+  extra_rules:
+    type: list
+    label: Extra rules (profile)
+    description: Appended to the shared rules.
+  examples:
+    type: list
+    label: Examples
+    description: "{task, route, family?, why?} - borderline cases are the most valuable."
+  policy_revision:
+    type: str
+    label: Policy revision
+  reuse_window_minutes:
+    type: number
+    label: Follow-up reuse window (minutes)
+    default: 60
+  reuse_max_chars:
+    type: int
+    label: Follow-up max characters
+    default: 300
+  timeout_seconds:
+    type: number
+    label: Jev timeout (seconds)
+    default: 8
+  retention_days:
+    type: int
+    label: Chat observation retention (days)
+    default: 45
