@@ -1,8 +1,9 @@
 # Example jev-router policy (two families). Copy, adapt model ids to your subscriptions.
+# Full reference: docs/POLICY.md. Check with: HERMES_SRC=<hermes checkout> <hermes venv>/bin/python validate.py --policy <this file>
 policy_revision: 2026-01-01.r1
 required_sections: [families, routes, stages, profiles]   # guards against half-written files
 kanban_routing: true
-kanban_board: default
+kanban_boards: all          # or a list of board slugs
 
 families:
   - id: anthropic
@@ -49,6 +50,10 @@ stages:
   - id: release-gate
     match: 'Release gate'
     floor: standard
+  - id: web-ui-test            # only on the 'web' board
+    match: '\bUI test\b'
+    boards: [web]
+    floor: deep
 
 profiles:
   developer:

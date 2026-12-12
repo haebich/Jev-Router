@@ -18,7 +18,7 @@ def main():
         job = json.loads(raw)
         req = request.Request(job['endpoint'], data=json.dumps(job['payload']).encode(), method='POST', headers={
             'Authorization': 'Bearer ' + job['key'], 'Content-Type': 'application/json',
-            'User-Agent': 'jev-router/2.0'})
+            'User-Agent': 'jev-router/2.1'})
         with request.build_opener(NoRedirect).open(req, timeout=job['timeout']) as response:
             body = response.read(65537)
         if len(body) > 65536:

@@ -7,9 +7,10 @@ worker. Chat turns are only observed (recommendation recorded, request unchanged
 - **Route** (e.g. routine / standard / deep / expert) = how strong the model must be.
 - **Family** (e.g. anthropic / openai) = which vendor's model fits the task. Jev answers both in one
   call (~0.3 s). A low-confidence family answer falls back to `default_family`.
-- **Stages** = board-level rules on the card title (regex): restrict families, set a route floor or
-  ceiling. Example: "Review 3a" → anthropic only, "Review 3b" → openai only, "Ship-Gate" → at least
-  standard.
+- **Stages** = rules on the card title (regex), optionally per board or profile: restrict families,
+  set a route floor or ceiling. Example: "Review A" → anthropic only, "Review B" → openai only,
+  "Release gate" → at least standard.
+- **Boards** = all boards of the installation by default (`kanban_boards: all`), or a list.
 - **Pins win.** A card created with `model`/`provider` (human or agent) is never changed. Claimed
   cards are never touched. A Jev failure leaves the profile default (no invented route), bounded
   retries with backoff.
@@ -18,41 +19,52 @@ worker. Chat turns are only observed (recommendation recorded, request unchanged
 
 Requires Hermes ≥ 0.22.5. Uses the documented per-task overrides (`model_override`,
 `provider_override`, `reasoning_effort`). Note: `hermes plugins validate` warns about private core
-imports (`hermes_cli.kanban_db`, `utils.fast_safe_load`); re-run the tests after Hermes upgrades.
+imports (`hermes_cli.kanban_db`, `hermes_cli.kanban_db_boards`, `utils.fast_safe_load`); re-run the
+tests after Hermes upgrades.
+
+## Documentation
+
+| | |
+|---|---|
+| [`docs/POLICY.md`](docs/POLICY.md) | **Complete policy reference** + authoring checklist for agents |
+| [`docs/configuration.html`](docs/configuration.html) | Visual overview (download, open in a browser) |
+| [`examples/policy.example.yaml`](examples/policy.example.yaml) | Two-family example with stages |
+| `validate.py` | Checks a policy file or a live installation, dry-runs card titles |
 
 ## Install
-
-Visual overview of the setup on a fresh installation: [`docs/configuration.html`](docs/configuration.html)
-(download and open in a browser).
 
 1. Copy this directory to `<HERMES_HOME>/plugins/jev-router/` of every profile that should be routed
    (or the root home for the default profile) and enable it:
    `hermes -p <profile> plugins enable jev-router`
 2. Put `OPENROUTER_API_KEY` into the `.env` of the router profile (and of profiles whose chats should
    be observed).
-3. Write one policy file (start from `examples/policy.example.yaml`), e.g. `<HERMES_ROOT>/routing/policy.yaml`.
+3. Write one policy file (start from `examples/policy.example.yaml`, reference `docs/POLICY.md`),
+   e.g. `<HERMES_ROOT>/routing/policy.yaml`, and check it:
+   ```
+   HERMES_SRC=<hermes checkout> <hermes venv>/bin/python validate.py --policy <HERMES_ROOT>/routing/policy.yaml
+   ```
 4. Per profile:
    ```
    hermes -p <profile> config set plugins.entries.jev-router.settings.policy_file routing/policy.yaml
    ```
-   In exactly **one** profile per board additionally:
+   In exactly **one** profile additionally (it sweeps all selected boards):
    ```
    hermes -p <profile> config set plugins.entries.jev-router.settings.kanban_router true
    ```
-   The loop runs inside the gateway process of that profile and sweeps the board every 5 s.
+5. Check the installation: `HERMES_SRC=<hermes checkout> <hermes venv>/bin/python validate.py --root <HERMES_ROOT>`
 
-Nothing else is needed: the router re-reads the policy file on change (mtime), no restart.
+Nothing else is needed: the router re-reads the policy file on change (mtime), no restart. The loop
+runs inside the router profile's gateway process and sweeps every selected board every 5 s.
 
-## Policy file
+## Policy file (overview — full reference in docs/POLICY.md)
 
 ```yaml
 policy_revision: 2026-01-01.r1     # bump on every content change (reports group by it)
+required_sections: [families, routes, stages, profiles]
 kanban_routing: true               # route cards of all profiles using this file
-kanban_board: default              # board the router profile sweeps
+kanban_boards: all                 # default; or [board-a, board-b]
 families:  [{id, description}]     # description = strengths, read by Jev
 default_family: anthropic
-family_min_confidence: 0.3
-family_rules: [...]                # optional guidance for the family choice
 routes:                            # ascending strength; one target per family
   - id: standard
     description: "when this route is enough"
@@ -61,18 +73,14 @@ routes:                            # ascending strength; one target per family
       openai:    {provider: openai-codex, model: ..., reasoning: medium}
 rules: [...]                       # shared route rules
 stages:                            # first match on the card title wins
-  - {id: review-a, match: '\bReview 3a\b', families: [anthropic], floor: standard}
-profiles:                          # per-profile additions/overrides
-  my-qa: {role: "...", floor_route: standard, allowed_routes: [...], allowed_families: [...],
-          extra_rules: [...], examples: [{task, route, family?, why?}]}
+  - {id: review-a, match: '\bReview A\b', families: [anthropic], floor: standard}
+  - {id: web-ui,   match: 'UI test', boards: [web], floor: deep}
+profiles:                          # every routed profile must be listed
+  my-qa: {role: "...", floor_route: standard, extra_rules: [...], examples: [...]}
 ```
 
-Precedence: file top level < `profiles.<name>` < the profile's own `plugins.entries.jev-router.settings`.
-Without `families`, routes may use the simple single-family form `{id, description, provider, model, reasoning}`.
-
-Validation is all-or-nothing: an invalid policy for a profile means **no routing** for its cards
-(recorded as `invalid_config`), never a partial policy. Invalid `stages` pause Kanban routing (log
-warning, own pending overrides are cleared) until fixed.
+Validation is all-or-nothing: an invalid policy for a profile means **no routing** for its cards,
+never a partial policy. `validate.py` names the failing key.
 
 ## Known limitations
 
@@ -89,13 +97,30 @@ warning, own pending overrides are cleared) until fixed.
 ## Turn off
 
 - Everything: `hermes -p <router-profile> config set plugins.entries.jev-router.settings.kanban_router false`
+- One board: list only the other boards in `kanban_boards`.
 - One profile: `profiles.<name>.kanban_routing: false` in the policy file (or the profile's own setting).
 - Disabling the plugin in a profile clears this plugin's pending overrides on that profile's cards.
 
 ## Report
 
-`python3 report.py [--root HERMES_ROOT] [--json|--rows]` — decisions joined with card outcomes
-(runs, rework, blocks, failures, working time) per profile / stage / route@family. No task text.
+`python3 report.py [--root HERMES_ROOT] [--board SLUG] [--json|--rows]` — decisions joined with card
+outcomes (runs, rework, blocks, failures, working time) per board / profile / stage / route@family.
+No task text.
+
+## Changelog
+
+**2.1.0**
+- Multiple boards: `kanban_boards` (default `all`; list of slugs; `["all"]` from the settings form also
+  means all). Legacy `kanban_board` still works. Stage filter `boards`. Report per board.
+- Explainable validation: every rejection names the key; `validate.py` for files, installations and
+  dry runs; full reference in `docs/POLICY.md`.
+- Stricter (previously accepted, now rejected): `routes.models` keys for undeclared families, non-list
+  values for `rules` / `extra_rules` / `family_rules`, unknown stage keys (e.g. typo `flor:`), empty or
+  string `boards` / `families` / `assignees` in stages, invalid board slugs.
+- Behaviour change: without `kanban_board(s)` the router now sweeps **all** boards (2.0: current board only).
+- If `HERMES_KANBAN_DB` is set in the router's gateway, only that database is routed.
+
+**2.0.0** — model families, stage rules, shared policy file.
 
 ## Tests
 

@@ -6,6 +6,7 @@ Configuration: one shared policy file (``policy_file``) plus optional per-profil
 """
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -97,9 +98,13 @@ def start_kanban_router(home, on_unload=None):
     def loop():
         from agent.secret_scope import build_profile_secret_scope
         from .kanban_router import KanbanRouter, load_settings, profile_home
-        from .policy import profile_name, root_of, validate_stages
+        from .policy import PolicyError, boards_to_sweep, explain_stages, profile_name, root_of
         from .shadow import default_store_path
         root, me = root_of(home), profile_name(home)
+
+        def existing_boards():
+            from hermes_cli.kanban_db_boards import list_boards
+            return [b['slug'] for b in list_boards(include_archived=False)]
 
         def secrets_for(assignee):
             try:
@@ -111,7 +116,8 @@ def start_kanban_router(home, on_unload=None):
         def log(msg, *args):
             logger.warning('jev-router Kanban: ' + msg, *args)
 
-        router, router_path, bad_stages = None, None, None
+        router, router_path, bad_stages, bad_boards = None, None, None, None
+        board_errors, pin_logged = {}, False
         while not stop.is_set():
             interval = 10
             try:
@@ -123,13 +129,42 @@ def start_kanban_router(home, on_unload=None):
                         router = KanbanRouter(path, root, secrets_for=secrets_for, log=log,
                             key=lambda: build_profile_secret_scope(home).get('OPENROUTER_API_KEY'))
                         router_path = path
-                    stages = validate_stages(settings.get('stages'))
-                    if stages is None and bad_stages != repr(settings.get('stages')):
-                        log('invalid stages config; Kanban routing paused until it is fixed')
-                        bad_stages = repr(settings.get('stages'))
-                    result = router.sweep(settings.get('kanban_board') or None, stages)
-                    if any(v for k, v in result.items() if k != 'busy'):
-                        logger.info('jev-router Kanban: %s', json.dumps(result, sort_keys=True))
+                    stages, why = explain_stages(settings.get('stages'))
+                    if stages is None and bad_stages != why:
+                        log('invalid stages (%s); Kanban routing paused until it is fixed', why)
+                    bad_stages = why
+                    if os.environ.get('HERMES_KANBAN_DB', '').strip():
+                        # A pinned DB is the only one the dispatcher of this process works on: route it alone.
+                        boards = [None]
+                        if not pin_logged:
+                            log('HERMES_KANBAN_DB is set; routing only that database, kanban_boards ignored')
+                            pin_logged = True
+                    else:
+                        try:
+                            boards = boards_to_sweep(settings, existing_boards())
+                            bad_boards = None
+                        except PolicyError as exc:
+                            if bad_boards != str(exc):
+                                log('invalid board selection (%s); Kanban routing paused', exc)
+                                bad_boards = str(exc)
+                            boards = []
+                    total = {}
+                    for board in boards:
+                        if stop.is_set():
+                            break
+                        try:
+                            result = router.sweep(board, stages)
+                            board_errors.pop(board, None)
+                        except Exception as exc:  # one broken board never stops the others
+                            if board_errors.get(board) != type(exc).__name__:
+                                log('sweep of board %s failed: %s', board or 'pinned', type(exc).__name__)
+                                board_errors[board] = type(exc).__name__
+                            continue
+                        for k, v in result.items():
+                            if k != 'busy' and v:
+                                total[f'{board or "pinned"}:{k}'] = v
+                    if total:
+                        logger.info('jev-router Kanban: %s', json.dumps(total, sort_keys=True))
             except Exception as exc:
                 logger.warning('jev-router Kanban sweep failed: %s', type(exc).__name__)
             stop.wait(interval)

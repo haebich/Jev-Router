@@ -34,7 +34,7 @@
 <body><div class="wrap">
 
 <h1><span class="dot"></span>jev-router auf einer neuen Hermes-Installation</h1>
-<div class="sub">Beispiel „ACME“: 3 Profile (lead, dev, qa), ein Kanban-Board, Anthropic + OpenAI-Abo, Jev über OpenRouter</div>
+<div class="sub">Beispiel „ACME“: 3 Profile (lead, dev, qa), mehrere Kanban-Boards (Standard: alle), Anthropic + OpenAI-Abo, Jev über OpenRouter</div>
 
 <!-- ============================ DIAGRAM 1: where config lives ============================ -->
 <h2>1 · Wo liegt was? (eine Policy-Datei, Profile verweisen nur darauf)</h2>
@@ -93,7 +93,7 @@
   <rect x="440" y="270" width="180" height="70" rx="6" fill="#0f172a"/><rect x="440" y="270" width="180" height="70" rx="6" fill="rgba(136,19,55,.4)" stroke="#fb7185" stroke-width="1.5"/>
   <text x="452" y="292" fill="#f1f5f9" font-size="12">Router-Schleife</text>
   <text x="452" y="309" fill="#94a3b8" font-size="9">läuft im Gateway von lead</text>
-  <text x="452" y="324" fill="#94a3b8" font-size="9">alle 5 s · liest policy.yaml</text>
+  <text x="452" y="324" fill="#94a3b8" font-size="9">alle 5 s · alle Boards</text>
 
   <!-- plugin-data -->
   <rect x="300" y="370" width="300" height="60" rx="6" fill="#0f172a"/><rect x="300" y="370" width="300" height="60" rx="6" fill="rgba(76,29,149,.4)" stroke="#a78bfa" stroke-width="1.5"/>
@@ -103,7 +103,7 @@
 
   <!-- kanban -->
   <rect x="790" y="260" width="200" height="80" rx="6" fill="#0f172a"/><rect x="790" y="260" width="200" height="80" rx="6" fill="rgba(251,146,60,.3)" stroke="#fb923c" stroke-width="1.5"/>
-  <text x="804" y="282" fill="#f1f5f9" font-size="12">Kanban-Board</text>
+  <text x="804" y="282" fill="#f1f5f9" font-size="12">Kanban-Boards (alle)</text>
   <text x="804" y="299" fill="#94a3b8" font-size="9">Karte bekommt vor dem Start:</text>
   <text x="804" y="314" fill="#34d399" font-size="9">model / provider / reasoning</text>
   <text x="804" y="329" fill="#94a3b8" font-size="9">→ Dispatcher startet Worker</text>
@@ -214,7 +214,7 @@ hermes -p lead config set $S.kanban_router <span class="v">true</span></pre>
 <pre><span class="k">policy_revision</span>: <span class="s">2026-01-01.r1</span>
 <span class="k">required_sections</span>: [families, routes, stages, profiles]
 <span class="k">kanban_routing</span>: <span class="v">true</span>
-<span class="k">kanban_board</span>: <span class="s">default</span>
+<span class="k">kanban_boards</span>: <span class="s">all</span>          <span class="c"># Standard; oder [board-a, board-b]</span>
 
 <span class="k">families</span>:
   - id: <span class="p">anthropic</span>
@@ -262,12 +262,12 @@ hermes -p lead config set $S.kanban_router <span class="v">true</span></pre>
 <h2>5 · Was man je Installation anpasst – und was nicht</h2>
 <div class="grid3">
   <div class="card"><h3><span class="cd" style="background:#22d3ee"></span>Pro Installation</h3><ul>
-    <li>Modell-IDs je Familie (eigene Abos)</li><li>Familien (z. B. nur eine)</li><li>Stufen-Regex passend zu euren Kartentiteln</li><li>Rollen, Regeln, Beispiele je Profil</li></ul></div>
+    <li>Modell-IDs je Familie (eigene Abos)</li><li>Familien (z. B. nur eine)</li><li>Stufen-Regex passend zu euren Kartentiteln (optional je Board)</li><li>kanban_boards: all oder Liste</li><li>Rollen, Regeln, Beispiele je Profil</li></ul></div>
   <div class="card"><h3><span class="cd" style="background:#34d399"></span>Pro Profil (optional)</h3><ul>
     <li>floor_route / allowed_routes</li><li>allowed_families (z. B. kein OpenAI-Zugang)</li><li>extra_rules, examples</li><li>kanban_routing: false = ausnehmen</li></ul></div>
   <div class="card"><h3><span class="cd" style="background:#fb7185"></span>Fest im Plugin</h3><ul>
     <li>Pins (model= auf Karte) gewinnen immer</li><li>Gestartete Karten werden nie geändert</li><li>Jev-Fehler → Profilmodell, nie geraten</li><li>Kein Aufgabentext gespeichert, Secrets redigiert</li></ul></div>
 </div>
 
-<footer>jev-router 2.0 · github.com/haebich/jev-router · Hermes ≥ 0.22.5</footer>
+<footer>Vollständige Referenz: docs/POLICY.md · Prüfen: HERMES_SRC=… &lt;hermes-venv&gt;/bin/python validate.py --policy … · jev-router 2.1 · github.com/haebich/jev-router · Hermes ≥ 0.22.5</footer>
 </div></body></html>

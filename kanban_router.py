@@ -255,7 +255,7 @@ class KanbanRouter:
                                {'pinned': list(current), 'decided_at': time.time()}, replace=True)
                 return 'pinned'
             return None
-        stage = match_stage(stages, task.title, task.assignee) if stages is not None else None
+        stage = match_stage(stages, task.title, task.assignee, board) if stages is not None else None
         # stages=None means the board's stage rules are invalid: no routing at all (never partial).
         policy = effective_policy(settings, stage) if enabled and stages is not None else None
         desired = None

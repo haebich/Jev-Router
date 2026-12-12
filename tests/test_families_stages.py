@@ -226,6 +226,17 @@ class FamilyStageTests(unittest.TestCase):
         self.assertEqual(self.override(tid), kr.EMPTY)
         self.assertEqual(kr.RouteStore(self.store).get(tid, 'ops')['status'], 'invalid_config')
 
+    def test_stage_board_filter_applies_in_sweep(self):
+        stages = pol.validate_stages([{'id': 'web-review', 'match': 'Review', 'boards': ['web'],
+                                       'families': ['openai'], 'floor': 'standard'}])
+        a = self.task('qa', 'Review X')
+        self.router(jev('deep', 'anthropic')).sweep('web', stages)
+        self.assertEqual(self.override(a)[1], 'openai-codex')
+        self.assertEqual(kr.RouteStore(self.store).get(a, 'qa')['stage'], 'web-review')
+        b = self.task('qa', 'Review Y')
+        self.router(jev('deep', 'anthropic')).sweep('ops', stages)
+        self.assertEqual(self.override(b)[1], 'anthropic')
+
     def test_local_decision_needs_no_key(self):
         tid = self.task('qa', 'SFE-1: Konsolidierung 3c')
         kr.KanbanRouter(self.store, self.root, key=lambda: None, transport=lambda *a: self.fail('classified'),
@@ -236,6 +247,44 @@ class FamilyStageTests(unittest.TestCase):
         stages = pol.validate_stages([{'id': 'x', 'match': 'Review', 'assignees': ['QA'], 'floor': 'expert'}])
         self.assertEqual(pol.match_stage(stages, 'Review', 'qa')['id'], 'x')
         self.assertIsNone(pol.validate_stages([{'id': 'x', 'match': 'a', 'families': []}]))
+
+
+class BoardTests(unittest.TestCase):
+    def test_default_is_all_boards(self):
+        self.assertEqual(pol.board_selection({}), 'all')
+        self.assertEqual(pol.boards_to_sweep({}, ['default', 'ops', 'web']), ['default', 'ops', 'web'])
+
+    def test_legacy_single_board_still_works(self):
+        self.assertEqual(pol.boards_to_sweep({'kanban_board': 'ops'}, ['default', 'ops']), ['ops'])
+
+    def test_list_and_star_and_missing_boards(self):
+        self.assertEqual(pol.boards_to_sweep({'kanban_boards': ['web', 'gone']}, ['default', 'web']), ['web'])
+        self.assertEqual(pol.boards_to_sweep({'kanban_boards': '*'}, ['a', 'b']), ['a', 'b'])
+        self.assertEqual(pol.boards_to_sweep({'kanban_boards': 'web', 'kanban_board': 'ops'}, ['ops', 'web']), ['web'])
+        with self.assertRaises(pol.PolicyError):
+            pol.board_selection({'kanban_boards': []})
+
+    def test_gui_list_all_and_bad_slugs(self):
+        self.assertEqual(pol.board_selection({'kanban_boards': ['all']}), 'all')
+        self.assertEqual(pol.board_selection({'kanban_boards': ['ops', '*']}), 'all')
+        for bad in ('', ' ', ['x y'], ['../etc']):
+            with self.subTest(bad=bad), self.assertRaises(pol.PolicyError):
+                pol.board_selection({'kanban_boards': bad})
+
+    def test_stage_board_filter(self):
+        stages = pol.validate_stages([{'id': 'a', 'match': 'Review', 'boards': ['Web'], 'floor': 'deep'},
+                                      {'id': 'b', 'match': 'Review'}])
+        self.assertEqual(pol.match_stage(stages, 'Review', 'qa', 'web')['id'], 'a')
+        self.assertEqual(pol.match_stage(stages, 'Review', 'qa', 'ops')['id'], 'b')
+        self.assertEqual(pol.match_stage(stages, 'Review', 'qa', None)['id'], 'b')
+
+    def test_errors_name_the_key(self):
+        _, why = pol.explain_policy({'families': FAMILIES, 'routes': ROUTES, 'floor_route': 'ultra'})
+        self.assertIn('floor_route', why)
+        _, why = pol.explain_stages([{'id': 'x', 'match': '('}])
+        self.assertIn('stages[x].match', why)
+        _, why = pol.explain_stages([{'id': 'x', 'match': 'a', 'flor': 'deep'}])
+        self.assertIn('unknown keys', why)
 
 
 class ValidationTests(unittest.TestCase):
@@ -275,6 +324,19 @@ class ValidationTests(unittest.TestCase):
         d = shadow.jev_decide(p, {'task': 'SECRET TASK TEXT'}, 'k', jev('deep', 'openai'))
         self.assertNotIn('SECRET TASK TEXT', json.dumps(d))
         self.assertEqual((d['recommended_model'], d['family']), ('gpt-deep', 'openai'))
+
+    def test_shipped_examples_validate(self):
+        import re
+        import subprocess
+        doc = (ROOT / 'docs' / 'POLICY.md').read_text()
+        minimal = re.search(r'## Complete minimal example\s+```yaml\n(.*?)```', doc, re.S).group(1)
+        with tempfile.TemporaryDirectory() as td:
+            mini = Path(td) / 'minimal.yaml'
+            mini.write_text(minimal)
+            for f in (ROOT / 'examples' / 'policy.example.yaml', mini):
+                r = subprocess.run([sys.executable, str(ROOT / 'validate.py'), '--policy', str(f)],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == '__main__':
