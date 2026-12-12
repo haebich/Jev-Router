@@ -170,6 +170,7 @@ Set with `hermes -p <profile> config set plugins.entries.jev-router.settings.<ke
 | `policy_file` | every routed profile | Path to the policy file, relative to the Hermes root or absolute. |
 | `kanban_router` | exactly one profile | `true` runs the sweep loop in that profile's gateway. Its `.env` needs `OPENROUTER_API_KEY`. |
 | `enabled` | any | `false` disables the plugin for the profile. |
+| `observe_chats` | any | `false` = no chat-turn observation (no Jev call for chats); Kanban routing unaffected. Default `true`. |
 | any policy key | any | Overrides the file for this profile only. |
 
 ## Validation and failure behaviour

@@ -16,6 +16,8 @@ worker. Chat turns are only observed (recommendation recorded, request unchanged
   retries with backoff.
 - **Privacy.** Jev gets a bounded, redacted excerpt (title + body, secrets of the assignee profile
   removed). Stored: metadata only (route, family, model, confidence, timings), never task text.
+- **Chat observation is optional.** `observe_chats: false` stops sending chat turns to Jev for a
+  profile (e.g. one that triages mail) while its Kanban cards and the router loop keep working.
 
 Requires Hermes ≥ 0.22.5. Uses the documented per-task overrides (`model_override`,
 `provider_override`, `reasoning_effort`). Note: `hermes plugins validate` warns about private core
@@ -99,6 +101,8 @@ never a partial policy. `validate.py` names the failing key.
 - Everything: `hermes -p <router-profile> config set plugins.entries.jev-router.settings.kanban_router false`
 - One board: list only the other boards in `kanban_boards`.
 - One profile: `profiles.<name>.kanban_routing: false` in the policy file (or the profile's own setting).
+- Chat observation only: `hermes -p <profile> config set plugins.entries.jev-router.settings.observe_chats false`
+  (any profile that has `OPENROUTER_API_KEY` otherwise observes its chat turns, including the router profile).
 - Disabling the plugin in a profile clears this plugin's pending overrides on that profile's cards.
 
 ## Report
@@ -108,6 +112,12 @@ outcomes (runs, rework, blocks, failures, working time) per board / profile / st
 No task text.
 
 ## Changelog
+
+**2.2.0**
+- New setting `observe_chats` (default `true`, unchanged behaviour). `false` disables chat-turn
+  observation for the profile; Kanban routing and the router loop are unaffected. Useful when the
+  router profile handles sensitive chats (mail triage) but must hold the OpenRouter key.
+- Tests: `tests/test_observe_chats.py`.
 
 **2.1.0**
 - Multiple boards: `kanban_boards` (default `all`; list of slugs; `["all"]` from the settings form also
@@ -128,5 +138,6 @@ No task text.
 HERMES_SRC=/path/to/hermes-agent /path/to/hermes/venv/bin/python tests/test_shadow.py
 HERMES_SRC=... .../python tests/test_kanban_router.py
 HERMES_SRC=... .../python tests/test_families_stages.py
+HERMES_SRC=... .../python tests/test_observe_chats.py
 ```
 Real temporary Kanban DB, no network, no credentials.

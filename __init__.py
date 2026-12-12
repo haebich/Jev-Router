@@ -22,7 +22,7 @@ _UNSET = object()
 SETTING_KEYS = ('enabled', 'policy_file', 'families', 'default_family', 'family_min_confidence', 'family_rules',
                 'allowed_families', 'routes', 'allowed_routes', 'floor_route', 'role', 'rules', 'extra_rules', 'examples',
                 'policy_revision', 'timeout_seconds', 'retention_days', 'reuse_window_minutes',
-                'reuse_max_chars', 'kanban_routes_db')
+                'reuse_max_chars', 'kanban_routes_db', 'observe_chats')
 
 
 def runtime_home():
@@ -184,6 +184,9 @@ def register(ctx):
         # Only keys that are actually set, so a shared policy file is not shadowed by defaults.
         settings = {k: v for k in SETTING_KEYS if (v := ctx.get_config(k, _UNSET)) is not _UNSET}
         if settings.get('enabled', True) is not True:
+            return None
+        # observe_chats: false -> no chat-turn observation (no Jev call for chats); Kanban routing unaffected.
+        if settings.get('observe_chats', True) is False:
             return None
         home = runtime_home()
         identity = (str(home), json.dumps(settings, sort_keys=True))
