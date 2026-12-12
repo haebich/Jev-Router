@@ -18,6 +18,9 @@ worker. Chat turns are only observed (recommendation recorded, request unchanged
   removed). Stored: metadata only (route, family, model, confidence, timings), never task text.
 - **Chat observation is optional.** `observe_chats: false` stops sending chat turns to Jev for a
   profile (e.g. one that triages mail) while its Kanban cards and the router loop keep working.
+- **Chat summary mode (optional).** `jev_input: summary` lets a model the profile already uses write
+  a short, content-free routing brief (kind of work, scope, risk — no names, quotes or identifiers);
+  only that brief goes to Jev. See [Chat summary mode](#chat-summary-mode).
 
 Requires Hermes ≥ 0.22.5. Uses the documented per-task overrides (`model_override`,
 `provider_override`, `reasoning_effort`). Note: `hermes plugins validate` warns about private core
@@ -84,6 +87,27 @@ profiles:                          # every routed profile must be listed
 Validation is all-or-nothing: an invalid policy for a profile means **no routing** for its cards,
 never a partial policy. `validate.py` names the failing key.
 
+## Chat summary mode
+
+Default (`jev_input: excerpt`): Jev gets a bounded, redacted excerpt of the chat turn. With
+`jev_input: summary` the raw text goes only to a model you pin for this plugin's auxiliary task, and
+Jev gets the brief it writes:
+
+```
+hermes -p <profile> config set auxiliary.jev_router_summary.provider anthropic
+hermes -p <profile> config set auxiliary.jev_router_summary.model <small model id>
+hermes -p <profile> config set plugins.entries.jev-router.settings.jev_input summary
+```
+
+- **Fails closed.** No pinned provider (or `auto`), provider `openrouter`, a failed or empty summary →
+  nothing is sent to Jev for that turn (status `summary_not_configured` / `summary_error`). It never
+  falls back to the excerpt.
+- **Costs** one small extra model call per classified chat turn (short follow-ups reuse the previous
+  decision without any call). Runs in the background; the chat turn never waits for it.
+- **Stored:** provider, model, length and duration of the brief; never the brief or the task text.
+- Kanban card routing is unaffected (cards are written for agents and keep the excerpt).
+- Compare modes before switching: `report.py` shows routes per `jev_input`.
+
 ## Known limitations
 
 - **Reassignment race.** After `request_review` / `request_changes` the card still carries the previous
@@ -101,6 +125,7 @@ never a partial policy. `validate.py` names the failing key.
 - Everything: `hermes -p <router-profile> config set plugins.entries.jev-router.settings.kanban_router false`
 - One board: list only the other boards in `kanban_boards`.
 - One profile: `profiles.<name>.kanban_routing: false` in the policy file (or the profile's own setting).
+- Raw chat text to Jev only: set `jev_input: summary` (see above) instead of turning observation off.
 - Chat observation only: `hermes -p <profile> config set plugins.entries.jev-router.settings.observe_chats false`
   (any profile that has `OPENROUTER_API_KEY` otherwise observes its chat turns, including the router profile).
 - Disabling the plugin in a profile clears this plugin's pending overrides on that profile's cards.
@@ -112,6 +137,12 @@ outcomes (runs, rework, blocks, failures, working time) per board / profile / st
 No task text.
 
 ## Changelog
+
+**2.3.0**
+- Chat summary mode: `jev_input: summary` (default `excerpt`, unchanged), `summary_max_chars`,
+  `summary_timeout_seconds`, auxiliary task `jev_router_summary`. Fails closed; never sends the excerpt
+  in summary mode. Report: routes per Jev input. `validate.py` checks the summary route.
+- Tests: `tests/test_summary_mode.py`.
 
 **2.2.0**
 - New setting `observe_chats` (default `true`, unchanged behaviour). `false` disables chat-turn
@@ -139,5 +170,6 @@ HERMES_SRC=/path/to/hermes-agent /path/to/hermes/venv/bin/python tests/test_shad
 HERMES_SRC=... .../python tests/test_kanban_router.py
 HERMES_SRC=... .../python tests/test_families_stages.py
 HERMES_SRC=... .../python tests/test_observe_chats.py
+HERMES_SRC=... .../python tests/test_summary_mode.py
 ```
 Real temporary Kanban DB, no network, no credentials.

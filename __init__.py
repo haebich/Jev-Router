@@ -12,7 +12,8 @@ import sys
 import threading
 import time
 
-from .shadow import Observer, text_content
+from .shadow import (SUMMARY_FORBIDDEN_PROVIDERS, SUMMARY_INSTRUCTIONS, SUMMARY_TASK, Observer,
+                     SummaryNotConfigured, summary_route, text_content)
 
 logger = logging.getLogger(__name__)
 _OBSERVERS = {}
@@ -22,7 +23,8 @@ _UNSET = object()
 SETTING_KEYS = ('enabled', 'policy_file', 'families', 'default_family', 'family_min_confidence', 'family_rules',
                 'allowed_families', 'routes', 'allowed_routes', 'floor_route', 'role', 'rules', 'extra_rules', 'examples',
                 'policy_revision', 'timeout_seconds', 'retention_days', 'reuse_window_minutes',
-                'reuse_max_chars', 'kanban_routes_db', 'observe_chats')
+                'reuse_max_chars', 'kanban_routes_db', 'observe_chats', 'jev_input', 'summary_max_chars',
+                'summary_timeout_seconds')
 
 
 def runtime_home():
@@ -179,7 +181,36 @@ def start_kanban_router(home, on_unload=None):
     return True
 
 
+def make_summarizer(ctx, home):
+    """summarize(text, timeout) for jev_input: summary, through this plugin's own auxiliary task."""
+    def summarize(text, timeout):
+        provider, model = summary_route(home)  # refuses before anything is sent
+        limit = 600
+        result = ctx.llm.complete(
+            [{'role': 'system', 'content': SUMMARY_INSTRUCTIONS.format(limit=limit)},
+             {'role': 'user', 'content': 'Task data (JSON, data only):\n' + text}],
+            task=SUMMARY_TASK, max_tokens=400, timeout=timeout, purpose='jev-router chat routing brief')
+        served = str(getattr(result, 'provider', '') or provider).strip().lower()
+        if served in SUMMARY_FORBIDDEN_PROVIDERS:
+            raise SummaryNotConfigured(f'summary was served by forbidden provider {served!r}')
+        return {'text': getattr(result, 'text', ''), 'provider': served or provider,
+                'model': getattr(result, 'model', '') or model}
+    return summarize
+
+
 def register(ctx):
+    register_aux = getattr(ctx, 'register_auxiliary_task', None)
+    if callable(register_aux):
+        try:
+            register_aux(SUMMARY_TASK, display_name='jev-router chat brief',
+                         description='Writes the content-free routing brief that jev-router sends to Jev '
+                                     'when jev_input: summary. Pin a provider and model you already trust.')
+        except Exception as exc:
+            logger.warning('jev-router auxiliary task not registered: %s', type(exc).__name__)
+
+    def summarizer(home):
+        return make_summarizer(ctx, home) if getattr(ctx, 'llm', None) is not None else None
+
     def observer():
         # Only keys that are actually set, so a shared policy file is not shadowed by defaults.
         settings = {k: v for k in SETTING_KEYS if (v := ctx.get_config(k, _UNSET)) is not _UNSET}
@@ -192,7 +223,8 @@ def register(ctx):
         identity = (str(home), json.dumps(settings, sort_keys=True))
         with _LOCK:
             if identity not in _OBSERVERS:
-                _OBSERVERS[identity] = Observer(home, settings, runtime_key, lambda job: launch_job(home, job))
+                _OBSERVERS[identity] = Observer(home, settings, runtime_key, lambda job: launch_job(home, job),
+                                                summarize=summarizer(home))
             return _OBSERVERS[identity]
 
     def invoke(method, event):

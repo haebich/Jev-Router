@@ -171,6 +171,8 @@ Set with `hermes -p <profile> config set plugins.entries.jev-router.settings.<ke
 | `kanban_router` | exactly one profile | `true` runs the sweep loop in that profile's gateway. Its `.env` needs `OPENROUTER_API_KEY`. |
 | `enabled` | any | `false` disables the plugin for the profile. |
 | `observe_chats` | any | `false` = no chat-turn observation (no Jev call for chats); Kanban routing unaffected. Default `true`. |
+| `jev_input` | any | Chat turns only: `excerpt` (default) or `summary` = only a content-free brief written by the model pinned in `auxiliary.jev_router_summary` (provider not `auto`/`openrouter`) goes to Jev; nothing is sent if that is not configured. |
+| `summary_max_chars` / `summary_timeout_seconds` | any | Brief length (100–1500, default 600) and timeout (2–120 s, default 20). |
 | any policy key | any | Overrides the file for this profile only. |
 
 ## Validation and failure behaviour

@@ -69,6 +69,10 @@ def summarize(rows):
             'reasoning_disagreements': sum(r['recommended_reasoning'] != r['actual_first_reasoning'] for r in reasoning_pairs),
             'final_hook_seen': sum(r.get('final_hook_seen') is True for r in rows),
             'profiles': dict(Counter(r['profile'] for r in rows)),
+            'jev_inputs': dict(Counter(r.get('jev_input') or 'excerpt' for r in classified)),
+            'routes_by_jev_input': {m: dict(Counter(r.get('route') for r in classified
+                                                    if (r.get('jev_input') or 'excerpt') == m))
+                                    for m in sorted({r.get('jev_input') or 'excerpt' for r in classified})},
             'note': 'Observation only. Recommendations do not establish alternative runtime, quality or savings.'}
 
 
@@ -226,6 +230,7 @@ def main():
         print('Policy revisions: ' + json.dumps(report['policy_revisions'], ensure_ascii=False))
         print(f"Model disagreements: {report['model_disagreements']}/{report['model_comparisons']}")
         print(f"Reasoning disagreements: {report['reasoning_disagreements']}/{report['reasoning_comparisons']}")
+        print('Jev input (chat): ' + json.dumps(report['routes_by_jev_input'], ensure_ascii=False))
         print('Profiles: ' + json.dumps(report['profiles'], ensure_ascii=False))
         k = report['kanban']
         print('Kanban routing: ' + json.dumps(k['decisions'], ensure_ascii=False))

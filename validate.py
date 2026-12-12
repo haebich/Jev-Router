@@ -36,6 +36,19 @@ class Out:
         print(f'{level} {msg}')
 
 
+def check_chat_settings(out, name, settings, home=None):
+    mode = settings.get('jev_input', 'excerpt')
+    if mode not in ('excerpt', 'summary'):
+        out(ERR, f'profile {name}: jev_input {mode!r} must be excerpt or summary (chat observation stops)')
+    elif mode == 'summary' and settings.get('observe_chats', True) is not False and home is not None:
+        try:
+            from shadow import summary_route
+            provider, model = summary_route(home)
+            out(OK, f'profile {name}: chat routing brief via {provider} / {model}')
+        except Exception as exc:
+            out(WARN, f'profile {name}: jev_input summary, but {exc} -> chat turns are not sent to Jev')
+
+
 def check_profile(out, name, settings, stages, label=''):
     policy, why = pol.explain_policy(settings)
     if policy is None:
@@ -93,6 +106,7 @@ def validate_file(out, path, only=()):
             out(ERR, f'profile {name}: {why}')
             continue
         check_profile(out, name, settings, stages)
+        check_chat_settings(out, name, settings)
         targets |= targets_of(settings)
     for t in sorted(targets):
         out(OK, f'target {t[0]} / {t[1]} / {t[2]}  -> make sure this model id works with your subscription')
@@ -120,6 +134,7 @@ def validate_root(out, root):
             continue
         if settings.get('kanban_router') is True:
             routers.append((name, home, settings))
+        check_chat_settings(out, name, settings, home)
         checked.append((name, settings))
     # Stages and boards act from the router profile's settings: check every profile against them.
     router_stages = []
