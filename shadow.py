@@ -255,8 +255,9 @@ class Observer:
                     actual_initial_model=model, status='missing_key',
                     recommended_model=None, recommended_reasoning=None,
                     classifier_requested=CLASSIFIER_MODEL, shadow=True)
+        resolved_early = resolve_settings(self.settings, self.home) or self.settings
         with closing(self.connect()) as db, db:
-            cutoff = now - max(1, min(int(self.settings.get('retention_days', 45)), 365)) * 86400
+            cutoff = now - max(1, min(int(resolved_early.get('retention_days', 45)), 365)) * 86400
             db.execute('DELETE FROM calls WHERE (session_id, turn_id) IN '
                        '(SELECT session_id, turn_id FROM turns WHERE started < ?)', (cutoff,))
             db.execute('DELETE FROM turns WHERE started < ?', (cutoff,))
@@ -283,7 +284,7 @@ class Observer:
         context = redact(text_content(task_context), safe_secrets)
         if self.kanban_reuse(session_id, turn_id, context, resolved):
             return None
-        if self.reuse(session_id, turn_id, now, message, context, conversation_history, policy):
+        if self.reuse(session_id, turn_id, now, message, context, conversation_history, policy, resolved):
             return None
         # Only bounded user context goes to the classifier, never tool results or system prompts.
         history = [redact(text_content(m.get('content')), safe_secrets)[-500:]
@@ -329,11 +330,12 @@ class Observer:
             **{k: decision.get(k) for k in ROUTE_FIELDS}})
         return True
 
-    def reuse(self, session_id, turn_id, now, message, context, conversation_history, policy):
+    def reuse(self, session_id, turn_id, now, message, context, conversation_history, policy, settings=None):
         """Chat follow-ups ("ok", "mach weiter") inherit the task's decision instead of a new Jev call."""
+        settings = settings if settings is not None else self.settings
         try:
-            window = float(self.settings.get('reuse_window_minutes', 60)) * 60
-            max_chars = int(self.settings.get('reuse_max_chars', 300))
+            window = float(settings.get('reuse_window_minutes', 60)) * 60
+            max_chars = int(settings.get('reuse_max_chars', 300))
         except (TypeError, ValueError):
             return False
         prior_user = any(isinstance(m, dict) and m.get('role') == 'user' for m in (conversation_history or []))

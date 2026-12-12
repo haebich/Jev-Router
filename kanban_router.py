@@ -255,8 +255,9 @@ class KanbanRouter:
                                {'pinned': list(current), 'decided_at': time.time()}, replace=True)
                 return 'pinned'
             return None
-        stage = match_stage(stages, task.title, task.assignee)
-        policy = effective_policy(settings, stage) if enabled else None
+        stage = match_stage(stages, task.title, task.assignee) if stages is not None else None
+        # stages=None means the board's stage rules are invalid: no routing at all (never partial).
+        policy = effective_policy(settings, stage) if enabled and stages is not None else None
         desired = None
         if policy and rec and rec['status'] == 'applied' and rec.get('stage') == policy['stage']:
             # Restore a stored decision only if route and family are still allowed and map to the same target.
@@ -286,7 +287,8 @@ class KanbanRouter:
                 self.store.put(task.id, task.assignee, board, 'invalid_config',
                                {'decided_at': time.time(), 'stage': stage and stage['id']})
             return 'errors'
-        if not key:
+        needs_jev = len(policy['offered']) > 1 or len(policy['families']) > 1
+        if not key and needs_jev:
             if not rec or rec['status'] != 'missing_key':
                 self.store.put(task.id, task.assignee, board, 'missing_key', {'decided_at': time.time()})
             return 'errors'

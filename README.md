@@ -68,7 +68,20 @@ Precedence: file top level < `profiles.<name>` < the profile's own `plugins.entr
 Without `families`, routes may use the simple single-family form `{id, description, provider, model, reasoning}`.
 
 Validation is all-or-nothing: an invalid policy for a profile means **no routing** for its cards
-(recorded as `invalid_config`), never a partial policy. Invalid `stages` are ignored with a log warning.
+(recorded as `invalid_config`), never a partial policy. Invalid `stages` pause Kanban routing (log
+warning, own pending overrides are cleared) until fixed.
+
+## Known limitations
+
+- **Reassignment race.** After `request_review` / `request_changes` the card still carries the previous
+  assignee's override until the next sweep (default 5 s). A dispatcher claim inside that window runs
+  with the old route. Keep the sweep interval well below the dispatcher tick.
+- **Clearing a route by hand.** Emptying a routed override is re-applied on the next sweep; to opt a card
+  out, pin a model instead.
+- **Pin detection is value-based.** A manual pin that equals a target this plugin applied earlier on the
+  same card is treated as the plugin's own override.
+- **Policy file edits** must be atomic (write a temp file, then rename). `required_sections` makes a
+  truncated file invalid (routing pauses) instead of half-applied.
 
 ## Turn off
 

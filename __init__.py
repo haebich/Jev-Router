@@ -124,11 +124,9 @@ def start_kanban_router(home, on_unload=None):
                             key=lambda: build_profile_secret_scope(home).get('OPENROUTER_API_KEY'))
                         router_path = path
                     stages = validate_stages(settings.get('stages'))
-                    if stages is None:
-                        if bad_stages != repr(settings.get('stages')):
-                            log('invalid stages config; routing without stage rules')
-                            bad_stages = repr(settings.get('stages'))
-                        stages = []
+                    if stages is None and bad_stages != repr(settings.get('stages')):
+                        log('invalid stages config; Kanban routing paused until it is fixed')
+                        bad_stages = repr(settings.get('stages'))
                     result = router.sweep(settings.get('kanban_board') or None, stages)
                     if any(v for k, v in result.items() if k != 'busy'):
                         logger.info('jev-router Kanban: %s', json.dumps(result, sort_keys=True))

@@ -1,5 +1,6 @@
 # Example jev-router policy (two families). Copy, adapt model ids to your subscriptions.
 policy_revision: 2026-01-01.r1
+required_sections: [families, routes, stages, profiles]   # guards against half-written files
 kanban_routing: true
 kanban_board: default
 
@@ -20,7 +21,7 @@ routes:
     description: Information only, no code or config change and no diagnosis.
     models:
       anthropic: {provider: anthropic, model: claude-haiku-5-5, reasoning: low}
-      openai: {provider: openai-codex, model: gpt-6.2-luna, reasoning: low}
+      openai: {provider: openai-codex, model: gpt-6-luna, reasoning: low}
   - id: standard
     description: One component, clear cause/change and acceptance criteria, no critical area.
     models:

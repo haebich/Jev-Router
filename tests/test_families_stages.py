@@ -198,6 +198,45 @@ class FamilyStageTests(unittest.TestCase):
         self.router(lambda *a: self.fail('classified')).sweep('b', self.stages())
         self.assertEqual(self.override(tid)[0], 'claude-opus-5-5')
 
+    # -- review fixes ------------------------------------------------------------------------
+    def test_invalid_stages_pause_routing_and_clear_own_override(self):
+        tid = self.task('dev', 'Umsetzung A')
+        self.router(jev('deep', 'anthropic')).sweep('b', self.stages())
+        self.assertEqual(self.override(tid)[0], 'claude-deep')
+        new = self.task('qa', 'SFE-1: Review 3b')
+        self.router(lambda *a: self.fail('classified')).sweep('b', None)  # validate_stages() returned None
+        self.assertEqual(self.override(tid), kr.EMPTY)
+        self.assertEqual(self.override(new), kr.EMPTY)
+        self.assertEqual(kr.RouteStore(self.store).get(new, 'qa')['status'], 'invalid_config')
+
+    def test_half_written_policy_file_is_rejected(self):
+        data = json.loads(self.policy.read_text())
+        data['required_sections'] = ['families', 'routes', 'stages', 'profiles']
+        del data['profiles'], data['stages']
+        self.policy.write_text(json.dumps(data))
+        self.assertIsNone(kr.load_settings(self.root, 'qa'))
+
+    def test_profile_not_listed_in_policy_file_is_rejected(self):
+        self.profile('stranger', {'enabled': True, 'kanban_routing': True, 'policy_file': 'routing-policy.yaml'})
+        self.assertIsNone(kr.load_settings(self.root, 'stranger'))
+
+    def test_stage_families_intersect_with_profile_allowed_families(self):
+        tid = self.task('ops', 'SFE-1: Review 3b')  # ops: anthropic only, stage: openai only
+        self.router(lambda *a: self.fail('classified')).sweep('b', self.stages())
+        self.assertEqual(self.override(tid), kr.EMPTY)
+        self.assertEqual(kr.RouteStore(self.store).get(tid, 'ops')['status'], 'invalid_config')
+
+    def test_local_decision_needs_no_key(self):
+        tid = self.task('qa', 'SFE-1: Konsolidierung 3c')
+        kr.KanbanRouter(self.store, self.root, key=lambda: None, transport=lambda *a: self.fail('classified'),
+                        connect=self.connect).sweep('b', self.stages())
+        self.assertEqual(self.override(tid), ('claude-deep', 'anthropic', 'high'))
+
+    def test_stage_assignee_filter_is_case_insensitive_and_empty_lists_invalid(self):
+        stages = pol.validate_stages([{'id': 'x', 'match': 'Review', 'assignees': ['QA'], 'floor': 'expert'}])
+        self.assertEqual(pol.match_stage(stages, 'Review', 'qa')['id'], 'x')
+        self.assertIsNone(pol.validate_stages([{'id': 'x', 'match': 'a', 'families': []}]))
+
 
 class ValidationTests(unittest.TestCase):
     def test_route_missing_a_family_target_is_invalid(self):
