@@ -22,6 +22,9 @@ imports (`hermes_cli.kanban_db`, `utils.fast_safe_load`); re-run the tests after
 
 ## Install
 
+Visual overview of the setup on a fresh installation: [`docs/configuration.html`](docs/configuration.html)
+(download and open in a browser).
+
 1. Copy this directory to `<HERMES_HOME>/plugins/jev-router/` of every profile that should be routed
    (or the root home for the default profile) and enable it:
    `hermes -p <profile> plugins enable jev-router`
