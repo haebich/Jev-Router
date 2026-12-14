@@ -68,6 +68,7 @@ For every Kanban card that is not yet started, on every routed board:
 | `kanban_routes_db` | path | `<root>/plugin-data/jev-router/kanban_routes.sqlite3` | Decision store (metadata only). |
 | `kanban_router_interval_seconds` | number 3–300 | `5` | Sweep interval. Keep well below the dispatcher tick (~60 s). |
 | `timeout_seconds` | number | `8` | Jev call timeout. |
+| `classifier_model` | OpenRouter id ≤ 100, no date suffix | `typesafe/jev-1.13` | Model Jev routes with. See [Classifier snapshots](#classifier-snapshots). Can be overridden per profile. |
 | `families` | list | single family | See [families](#families). |
 | `default_family` | family id | first usable family | Used when Jev is unsure about the family (falls back to the first usable family if narrowed away). |
 | `family_min_confidence` | 0–1 | `0.3` | Below this family confidence the `default_family` is used. |
@@ -172,8 +173,20 @@ Set with `hermes -p <profile> config set plugins.entries.jev-router.settings.<ke
 | `enabled` | any | `false` disables the plugin for the profile. |
 | `observe_chats` | any | `false` = no chat-turn observation (no Jev call for chats); Kanban routing unaffected. Default `true`. |
 | `jev_input` | any | Chat turns only: `excerpt` (default) or `summary` = only a content-free brief written by the model pinned in `auxiliary.jev_router_summary` (provider not `auto`/`openrouter`) goes to Jev; nothing is sent if that is not configured. |
+| `classifier_model` | any | Classifier alias (lowercase `provider/model`, no `-YYYYMMDD`). Default `typesafe/jev-1.13`. Also settable in the policy file (top level or `profiles.<name>`). |
 | `summary_max_chars` / `summary_timeout_seconds` | any | Brief length (100–1500, default 600) and timeout (2–120 s, default 20). |
 | any policy key | any | Overrides the file for this profile only. |
+
+## Classifier snapshots
+
+The plugin requests the alias in `classifier_model` (default `typesafe/jev-1.13`). OpenRouter answers
+with the snapshot it actually served, e.g. `typesafe/jev-1.13-20260917`. Accepted is exactly the
+alias or the alias plus `-` and 8 digits, so a **new dated snapshot of the same version works
+automatically**. Anything else (`typesafe/jev-1.14`, `typesafe/jev-1.13.1`, another provider) is
+rejected as `classifier_error` and the card keeps its profile model. A version change is never
+automatic: set `classifier_model` explicitly. Changing it changes the policy hash, so cards that
+failed with `classifier_error` get a fresh attempt budget. `report.py` lists decisions per served
+snapshot with first and last date.
 
 ## Validation and failure behaviour
 

@@ -4,6 +4,7 @@ policy_revision: 2026-01-01.r1
 required_sections: [families, routes, stages, profiles]   # guards against half-written files
 kanban_routing: true
 kanban_boards: all          # or a list of board slugs
+# classifier_model: typesafe/jev-1.13   # alias without date; dated snapshots are accepted automatically
 
 families:
   - id: anthropic

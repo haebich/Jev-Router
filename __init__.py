@@ -24,7 +24,7 @@ SETTING_KEYS = ('enabled', 'policy_file', 'families', 'default_family', 'family_
                 'allowed_families', 'routes', 'allowed_routes', 'floor_route', 'role', 'rules', 'extra_rules', 'examples',
                 'policy_revision', 'timeout_seconds', 'retention_days', 'reuse_window_minutes',
                 'reuse_max_chars', 'kanban_routes_db', 'observe_chats', 'jev_input', 'summary_max_chars',
-                'summary_timeout_seconds')
+                'summary_timeout_seconds', 'classifier_model')
 
 
 def runtime_home():

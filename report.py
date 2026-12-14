@@ -73,6 +73,7 @@ def summarize(rows):
             'routes_by_jev_input': {m: dict(Counter(r.get('route') for r in classified
                                                     if (r.get('jev_input') or 'excerpt') == m))
                                     for m in sorted({r.get('jev_input') or 'excerpt' for r in classified})},
+            'classifier_served': served_snapshots(classified, 'started'),
             'note': 'Observation only. Recommendations do not establish alternative runtime, quality or savings.'}
 
 
@@ -116,6 +117,22 @@ def kanban_outcomes(root, board=None, since=0, store=None):
     return rows
 
 
+def served_snapshots(rows, when):
+    """Decisions per classifier snapshot actually served, with first/last date (UTC): shows when a new one went live."""
+    out = {}
+    for r in rows:
+        served, ts = r.get('classifier_served'), r.get(when)
+        if not served:
+            continue
+        g = out.setdefault(served, {'decisions': 0, 'first': None, 'last': None})
+        g['decisions'] += 1
+        if isinstance(ts, (int, float)):
+            day = time.strftime('%Y-%m-%d', time.gmtime(ts))
+            g['first'] = min(g['first'] or day, day)
+            g['last'] = max(g['last'] or day, day)
+    return dict(sorted(out.items()))
+
+
 def _board_outcomes(board_db, board, decisions):
     rows = []
     with closing(sqlite3.connect(board_db.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as kb:
@@ -144,6 +161,7 @@ def _board_outcomes(board_db, board, decisions):
                          'family_default_applied': d.get('family_default_applied'),
                          'model': d.get('recommended_model'), 'reasoning': d.get('recommended_reasoning'),
                          'confidence': d.get('confidence'), 'policy_revision': d.get('policy_revision'),
+                         'classifier_served': d.get('classifier_served'), 'created': created,
                          'card_status': task[0] if task else None, 'runs': len(runs),
                          'run_outcomes': dict(Counter(o for o, _, _ in runs)),
                          'work_seconds': sum(durations) if durations else None,
@@ -176,6 +194,9 @@ def summarize_kanban(rows):
             'stages': dict(Counter(r.get('stage') or '-' for r in applied)),
             'boards': dict(Counter(r.get('board') or 'default' for r in rows)),
             'family_default_applied': sum(r.get('family_default_applied') is True for r in applied),
+            'classifier_served': served_snapshots(rows, 'created'),
+            'classifier_served_by_board': {b: served_snapshots([r for r in rows if (r.get('board') or 'default') == b], 'created')
+                                           for b in sorted({r.get('board') or 'default' for r in rows})},
             'by_profile_route': out}
 
 
@@ -220,7 +241,7 @@ def main():
     if args.json or args.rows:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print('jev-router — typesafe/jev-1.13')
+        print('jev-router')
         print(f"Chat turns: {report['turns']}; recommendations: {report['recommendations']}; "
               f"reused follow-ups: {report['reused_followups']}")
         print('Status: ' + json.dumps(report['statuses'], ensure_ascii=False))
@@ -232,9 +253,13 @@ def main():
         print(f"Reasoning disagreements: {report['reasoning_disagreements']}/{report['reasoning_comparisons']}")
         print('Jev input (chat): ' + json.dumps(report['routes_by_jev_input'], ensure_ascii=False))
         print('Profiles: ' + json.dumps(report['profiles'], ensure_ascii=False))
+        print('Classifier served (chat): ' + json.dumps(report['classifier_served'], ensure_ascii=False))
         k = report['kanban']
         print('Kanban routing: ' + json.dumps(k['decisions'], ensure_ascii=False))
         print('  boards: ' + json.dumps(k['boards'], ensure_ascii=False))
+        print('  classifier served: ' + json.dumps(k['classifier_served'], ensure_ascii=False))
+        for b, snaps in k['classifier_served_by_board'].items():
+            print(f'    {b}: ' + json.dumps(snaps, ensure_ascii=False))
         print('  families: ' + json.dumps(k['families'], ensure_ascii=False) + f"; default family applied: {k['family_default_applied']}")
         print('  stages: ' + json.dumps(k['stages'], ensure_ascii=False))
         for name, g in k['by_profile_route'].items():

@@ -84,6 +84,9 @@ profiles:                          # every routed profile must be listed
   my-qa: {role: "...", floor_route: standard, extra_rules: [...], examples: [...]}
 ```
 
+Classifier: `classifier_model: typesafe/jev-1.13` (default; alias without date). New dated snapshots
+of it are accepted automatically, a version change must be set explicitly (docs/POLICY.md).
+
 Validation is all-or-nothing: an invalid policy for a profile means **no routing** for its cards,
 never a partial policy. `validate.py` names the failing key.
 
@@ -138,6 +141,16 @@ No task text.
 
 ## Changelog
 
+**2.4.0**
+- `classifier_model` setting (default `typesafe/jev-1.13`, unchanged): global, per profile in the policy
+  file or in the profile settings; alias only, no date suffix. A change gives a new policy hash.
+- Responses are accepted for the requested alias or a dated snapshot of it (`-YYYYMMDD`), so a new
+  snapshot no longer stops routing with `classifier_error`. Another version is never accepted
+  automatically.
+- `report.py` shows decisions per served snapshot (first/last date, per board); `validate.py` prints the
+  effective classifier per profile.
+- Tests: `tests/test_classifier_model.py`.
+
 **2.3.0**
 - Chat summary mode: `jev_input: summary` (default `excerpt`, unchanged), `summary_max_chars`,
   `summary_timeout_seconds`, auxiliary task `jev_router_summary`. Fails closed; never sends the excerpt
@@ -171,5 +184,6 @@ HERMES_SRC=... .../python tests/test_kanban_router.py
 HERMES_SRC=... .../python tests/test_families_stages.py
 HERMES_SRC=... .../python tests/test_observe_chats.py
 HERMES_SRC=... .../python tests/test_summary_mode.py
+HERMES_SRC=... .../python tests/test_classifier_model.py
 ```
 Real temporary Kanban DB, no network, no credentials.

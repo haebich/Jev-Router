@@ -12,7 +12,9 @@ import re
 import threading
 
 PLUGIN_ID = 'jev-router'
-CLASSIFIER_MODEL = 'typesafe/jev-1.13'
+CLASSIFIER_MODEL = 'typesafe/jev-1.13'  # default for the classifier_model setting
+_CLASSIFIER_ID = re.compile(r'[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*')
+_DATED = re.compile(r'.*-\d{8}')
 DEFAULT_FAMILY_MIN_CONFIDENCE = 0.3
 SINGLE_FAMILY = 'default'
 ALL_BOARDS = 'all'
@@ -156,6 +158,18 @@ def explain_settings(settings, home):
 
 
 # --------------------------------------------------------------------------- validation helpers
+
+def classifier_model_of(settings):
+    """The classifier alias to request (no date suffix: dated snapshots are accepted automatically)."""
+    value = (settings or {}).get('classifier_model', CLASSIFIER_MODEL)
+    if not (isinstance(value, str) and len(value) <= 100 and _CLASSIFIER_ID.fullmatch(value)):
+        raise PolicyError(f'classifier_model: {value!r} must be an OpenRouter model id like '
+                          f'{CLASSIFIER_MODEL!r} (lowercase provider/model, max 100 chars)')
+    if _DATED.fullmatch(value):
+        raise PolicyError(f'classifier_model: {value!r} names a dated snapshot; set the alias without '
+                          f'the -YYYYMMDD suffix (dated snapshots of it are accepted automatically)')
+    return value
+
 
 def _strings(value, limit, length):
     return (isinstance(value, list) and len(value) <= limit
@@ -400,6 +414,7 @@ def _build(settings, stage=None):
     if len(rules) > 16:
         raise PolicyError('rules + extra_rules: at most 16 together')
     family_rules = _need_strings('family_rules', settings.get('family_rules'), 12, 400)
+    classifier = classifier_model_of(settings)
     revision = settings.get('policy_revision') or 'unversioned'
     if not (isinstance(revision, str) and len(revision) <= 64):
         raise PolicyError('policy_revision: string, max 64 chars')
@@ -434,7 +449,7 @@ def _build(settings, stage=None):
     descriptions = dict(families)
     family_criteria = {f: {'description': descriptions[f] or f} for f in usable}
     digest = hashlib.sha256(json.dumps({
-        'classifier': CLASSIFIER_MODEL, 'routes': routes, 'offered': [r['id'] for r in offered],
+        'classifier': classifier, 'routes': routes, 'offered': [r['id'] for r in offered],
         'families': usable, 'default_family': default_family, 'min_conf': min_conf, 'role': role,
         'instructions': instructions, 'family_instructions': family_instructions,
         'family_criteria': family_criteria, 'floor': floor_id,
@@ -443,7 +458,8 @@ def _build(settings, stage=None):
             'family_min_confidence': min_conf, 'floor': floor_id, 'ceiling': ceiling_id,
             'role': role, 'instructions': instructions, 'criteria': criteria,
             'family_instructions': family_instructions, 'family_criteria': family_criteria,
-            'stage': stage and stage.get('id'), 'revision': revision, 'hash': digest}
+            'stage': stage and stage.get('id'), 'revision': revision, 'hash': digest,
+            'classifier': classifier}
 
 
 def effective_policy(settings, stage=None):

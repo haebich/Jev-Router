@@ -20,10 +20,16 @@ try:
 except ImportError:  # script/test usage outside the plugin package
     from policy import (PLUGIN_ID, CLASSIFIER_MODEL, SINGLE_FAMILY, effective_policy, resolve_settings,
                         root_of, route_target, profile_name, _load_structured)
-# The fixed requested ID resolves to this canonical ID in the documented response:
-# https://openrouter.ai/docs/guides/community/typesafe-sdk.md
-# Also confirmed by the live smoke test. Never accept arbitrary suffixes or latest.
-CLASSIFIER_SERVED_IDS = frozenset({CLASSIFIER_MODEL, 'typesafe/jev-1.13-20260917'})
+# The requested alias resolves to a dated snapshot of the same model in the response, e.g.
+# typesafe/jev-1.13 -> typesafe/jev-1.13-20260917 (https://openrouter.ai/docs/guides/community/typesafe-sdk.md).
+# New dates are accepted; another version (or anything else) is not: that is a deliberate config change.
+
+
+def served_matches(requested, served):
+    return isinstance(served, str) and (served == requested or
+                                        re.fullmatch(re.escape(requested) + r'-\d{8}', served) is not None)
+
+
 ENDPOINT = 'https://openrouter.ai/api/v1/systemone'
 KANBAN_MARKER = re.compile(r'# Kanban task (t_[A-Za-z0-9_-]+)')
 
@@ -310,8 +316,9 @@ class Observer:
                     profile=profile_name(self.home), platform=platform, started=now,
                     actual_initial_model=model, status='missing_key',
                     recommended_model=None, recommended_reasoning=None,
-                    classifier_requested=CLASSIFIER_MODEL, shadow=True)
+                    shadow=True)
         resolved_early = resolve_settings(self.settings, self.home) or self.settings
+        data['classifier_requested'] = resolved_early.get('classifier_model', CLASSIFIER_MODEL)
         with closing(self.connect()) as db, db:
             cutoff = now - max(1, min(int(resolved_early.get('retention_days', 45)), 365)) * 86400
             db.execute('DELETE FROM calls WHERE (session_id, turn_id) IN '
@@ -335,7 +342,8 @@ class Observer:
             self.update(session_id, turn_id, {'status': 'invalid_config'})
             return None
         self.update(session_id, turn_id, {'policy_hash': policy['hash'],
-                                          'policy_revision': policy['revision']})
+                                          'policy_revision': policy['revision'],
+                                          'classifier_requested': policy['classifier']})
         safe_secrets = (*secrets, key)
         message = redact(text_content(user_message), safe_secrets)
         context = redact(text_content(task_context), safe_secrets)
@@ -480,12 +488,12 @@ def jev_decide(policy, state, key, transport, timeout=8):
         route, confidence = offered[0], None
         family, family_confidence = families[0], None
         if questions:
-            payload = {'model': CLASSIFIER_MODEL, 'state': state, 'questions': questions}
+            payload = {'model': policy['classifier'], 'state': state, 'questions': questions}
             result = transport(ENDPOINT, key, payload, max(0.5, min(float(timeout), 20)))
             if not isinstance(result, dict):
                 raise ValueError('invalid_response')
             served = result.get('model', '')
-            if not isinstance(served, str) or served not in CLASSIFIER_SERVED_IDS:
+            if not served_matches(policy['classifier'], served):
                 raise ValueError('unexpected_classifier_model')
             answers = result.get('answers', {})
             if not isinstance(answers, dict):

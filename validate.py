@@ -56,6 +56,7 @@ def check_profile(out, name, settings, stages, label=''):
         return
     out(OK, f'{label}profile {name}: families {policy["families"]}, routes {[r["id"] for r in policy["offered"]]}, '
             f'default family {policy["default_family"]}')
+    out(OK, f'{label}profile {name}: classifier {policy["classifier"]}')
     for st in stages or ():
         if st['assignees'] is not None and name.lower() not in st['assignees']:
             continue
