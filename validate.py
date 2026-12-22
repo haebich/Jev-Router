@@ -57,6 +57,9 @@ def check_profile(out, name, settings, stages, label=''):
     out(OK, f'{label}profile {name}: families {policy["families"]}, routes {[r["id"] for r in policy["offered"]]}, '
             f'default family {policy["default_family"]}')
     out(OK, f'{label}profile {name}: classifier {policy["classifier"]}')
+    if policy['route_min_confidence'] > 0:
+        out(OK, f'{label}profile {name}: route_min_confidence {policy["route_min_confidence"]} '
+                f'(less certain route answers go one level up)')
     for st in stages or ():
         if st['assignees'] is not None and name.lower() not in st['assignees']:
             continue

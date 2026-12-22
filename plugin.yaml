@@ -1,5 +1,5 @@
 name: jev-router
-version: 2.4.0
+version: 2.5.0
 requires_hermes: ">=0.22.5"
 description: "Routes Kanban cards to a model family, model and reasoning level chosen by Jev (default typesafe/jev-1.13, via OpenRouter), narrowed by profile policy and board stage rules. Human/agent pins always win. Chat turns: observation only. Sends bounded, redacted task excerpts; stores metadata, never task text."
 author: haebich
@@ -80,6 +80,11 @@ config_schema:
     type: number
     label: Minimum family confidence
     default: 0.3
+  route_min_confidence:
+    type: number
+    label: Minimum route confidence
+    description: "Route answers below this confidence (0-1) are routed one level stronger, within floor and ceiling. 0 = off."
+    default: 0
   family_rules:
     type: list
     label: Family selection rules

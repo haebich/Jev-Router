@@ -171,6 +171,15 @@ def classifier_model_of(settings):
     return value
 
 
+def route_min_confidence_of(settings):
+    """Route answers below this confidence go one level up; 0 = off."""
+    value = (settings or {}).get('route_min_confidence', 0)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or not 0 <= value <= 1):
+        raise PolicyError('route_min_confidence: must be a number between 0 and 1')
+    return float(value)
+
+
 def _strings(value, limit, length):
     return (isinstance(value, list) and len(value) <= limit
             and all(isinstance(v, str) and v.strip() and len(v) <= length for v in value))
@@ -406,6 +415,7 @@ def _build(settings, stage=None):
         raise PolicyError('family_min_confidence: must be a number between 0 and 1') from None
     if not (math.isfinite(min_conf) and 0 <= min_conf <= 1):
         raise PolicyError('family_min_confidence: must be a number between 0 and 1')
+    route_min_conf = route_min_confidence_of(settings)
     role = settings.get('role') or ''
     if not (isinstance(role, str) and len(role) <= 800):
         raise PolicyError('role: string, max 800 chars')
@@ -448,7 +458,10 @@ def _build(settings, stage=None):
             f"- {e['task']} -> {e['family']}" for e in family_examples)
     descriptions = dict(families)
     family_criteria = {f: {'description': descriptions[f] or f} for f in usable}
+    # Hashed only when active, so existing policies keep their hash (and their stored decisions).
+    active = {'route_min_conf': route_min_conf} if route_min_conf > 0 else {}
     digest = hashlib.sha256(json.dumps({
+        **active,
         'classifier': classifier, 'routes': routes, 'offered': [r['id'] for r in offered],
         'families': usable, 'default_family': default_family, 'min_conf': min_conf, 'role': role,
         'instructions': instructions, 'family_instructions': family_instructions,
@@ -459,7 +472,7 @@ def _build(settings, stage=None):
             'role': role, 'instructions': instructions, 'criteria': criteria,
             'family_instructions': family_instructions, 'family_criteria': family_criteria,
             'stage': stage and stage.get('id'), 'revision': revision, 'hash': digest,
-            'classifier': classifier}
+            'classifier': classifier, 'route_min_confidence': route_min_conf}
 
 
 def effective_policy(settings, stage=None):

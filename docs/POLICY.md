@@ -72,6 +72,7 @@ For every Kanban card that is not yet started, on every routed board:
 | `families` | list | single family | See [families](#families). |
 | `default_family` | family id | first usable family | Used when Jev is unsure about the family (falls back to the first usable family if narrowed away). |
 | `family_min_confidence` | 0–1 | `0.3` | Below this family confidence the `default_family` is used. |
+| `route_min_confidence` | number 0–1 | `0` (off) | Route answers below this confidence go one level up. See [Uncertain routes](#uncertain-routes). Can be overridden per profile. |
 | `family_rules` | list ≤ 12 strings | `[]` | Guidance for the family choice. |
 | `routes` | list ≤ 12 | **required** | See [routes](#routes). |
 | `rules` | list strings | `[]` | Shared route-choice rules (≤ 16 together with `extra_rules`, ≤ 400 chars each). |
@@ -174,8 +175,27 @@ Set with `hermes -p <profile> config set plugins.entries.jev-router.settings.<ke
 | `observe_chats` | any | `false` = no chat-turn observation (no Jev call for chats); Kanban routing unaffected. Default `true`. |
 | `jev_input` | any | Chat turns only: `excerpt` (default) or `summary` = only a content-free brief written by the model pinned in `auxiliary.jev_router_summary` (provider not `auto`/`openrouter`) goes to Jev; nothing is sent if that is not configured. |
 | `classifier_model` | any | Classifier alias (lowercase `provider/model`, no `-YYYYMMDD`). Default `typesafe/jev-1.13`. Also settable in the policy file (top level or `profiles.<name>`). |
+| `route_min_confidence` | any | `0`–`1`; route answers below it go one level up. Default `0` = off. Also settable in the policy file (top level or `profiles.<name>`). |
 | `summary_max_chars` / `summary_timeout_seconds` | any | Brief length (100–1500, default 600) and timeout (2–120 s, default 20). |
 | any policy key | any | Overrides the file for this profile only. |
+
+## Uncertain routes
+
+With `route_min_confidence` above 0, a route answer whose confidence is **below** the value (not equal
+to it) is routed one level stronger. Order:
+
+1. **Choice:** Jev picks a route and reports a confidence.
+2. **Raise:** if unsure, exactly one level above Jev's own choice, in the order of `routes`.
+3. **Bounds:** the result is kept between the floor and the ceiling (`floor_route`, stage `floor` /
+   `max_route`, `allowed_routes`).
+
+The raise starts from Jev's choice, not from the floor, so the two never add up: choice `routine`,
+floor `standard`, unsure -> `standard`. The strongest offered route stays as it is, a card with only
+one offered route is decided locally, and pins always win. Decisions store Jev's original answer
+(`classifier_choice`, `confidence`) plus `confidence_raised` (true only if the uncertainty changed the
+result); `floor_applied` counts bounds only. `report.py` shows how many decisions were raised.
+Values above 0 are part of the policy hash; 0 leaves existing hashes unchanged. Cards that already
+have a decision keep it.
 
 ## Classifier snapshots
 

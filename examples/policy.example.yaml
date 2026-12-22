@@ -17,6 +17,7 @@ families:
       independent second opinion.
 default_family: anthropic
 family_min_confidence: 0.3
+# route_min_confidence: 0.5   # less certain route answers go one level up (default 0 = off)
 
 routes:
   - id: routine

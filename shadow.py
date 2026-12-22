@@ -470,7 +470,8 @@ def jev_decide(policy, state, key, transport, timeout=8):
     """One Jev call for route (and family, when more than one is allowed). Never raises; never invents.
 
     Only offered routes/families are asked; a single option is decided locally without a call. A family
-    answer below ``family_min_confidence`` falls back to the policy's default family.
+    answer below ``family_min_confidence`` falls back to the policy's default family. A route answer below
+    ``route_min_confidence`` goes one level up, then the offered bounds (floor/ceiling) apply.
     """
     started = time.monotonic()
     offered = [r['id'] for r in policy['offered']]
@@ -487,6 +488,7 @@ def jev_decide(policy, state, key, transport, timeout=8):
         served, clean_usage = None, {}
         route, confidence = offered[0], None
         family, family_confidence = families[0], None
+        floor_applied = confidence_raised = False
         if questions:
             payload = {'model': policy['classifier'], 'state': state, 'questions': questions}
             result = transport(ENDPOINT, key, payload, max(0.5, min(float(timeout), 20)))
@@ -501,11 +503,14 @@ def jev_decide(policy, state, key, transport, timeout=8):
             if 'route' in questions:
                 # Bounds are enforced locally; the classifier's compliance with the offered set is not authority.
                 known = [r['id'] for r in policy['routes']]
-                route, confidence = _choice(answers.get('route') or {}, known)
-                if known.index(route) < known.index(offered[0]):
-                    route = offered[0]
-                elif known.index(route) > known.index(offered[-1]):
-                    route = offered[-1]
+                choice, confidence = _choice(answers.get('route') or {}, known)
+                low, high, picked = known.index(offered[0]), known.index(offered[-1]), known.index(choice)
+                bounded = min(max(picked, low), high)
+                unsure = confidence < policy['route_min_confidence']
+                # One level above Jev's own choice, not above the floor: the two never stack.
+                final = min(max(picked + 1, low), high) if unsure else bounded
+                route = known[final]
+                floor_applied, confidence_raised = bounded != picked, final != bounded
             if 'family' in questions:
                 family, family_confidence = _choice(answers.get('family') or {}, families)
             usage = result.get('usage', {})
@@ -519,7 +524,7 @@ def jev_decide(policy, state, key, transport, timeout=8):
         changes.update({
             'status': 'recommended', 'route': route, 'confidence': confidence,
             'classifier_choice': (answers.get('route') or {}).get('choice') if 'route' in questions else None,
-            'floor_applied': 'route' in questions and (answers.get('route') or {}).get('choice') != route,
+            'floor_applied': floor_applied, 'confidence_raised': confidence_raised,
             'family': family, 'family_choice': chosen_family if 'family' in questions else None,
             'family_confidence': family_confidence, 'family_default_applied': family != chosen_family,
             'decided_locally': not questions,

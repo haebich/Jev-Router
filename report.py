@@ -63,6 +63,7 @@ def summarize(rows):
             'confidence_median': confidences[len(confidences) // 2] if confidences else None,
             'confidence_below_0_6': sum(c < 0.6 for c in confidences),
             'floor_applied': sum(r.get('floor_applied') is True for r in classified),
+            'confidence_raised': sum(r.get('confidence_raised') is True for r in classified),
             'model_comparisons': len(model_pairs),
             'model_disagreements': sum(r['recommended_model'] != r['actual_first_model'] for r in model_pairs),
             'reasoning_comparisons': len(reasoning_pairs),
@@ -161,6 +162,7 @@ def _board_outcomes(board_db, board, decisions):
                          'family_default_applied': d.get('family_default_applied'),
                          'model': d.get('recommended_model'), 'reasoning': d.get('recommended_reasoning'),
                          'confidence': d.get('confidence'), 'policy_revision': d.get('policy_revision'),
+                         'confidence_raised': d.get('confidence_raised') is True,
                          'classifier_served': d.get('classifier_served'), 'created': created,
                          'card_status': task[0] if task else None, 'runs': len(runs),
                          'run_outcomes': dict(Counter(o for o, _, _ in runs)),
@@ -194,6 +196,7 @@ def summarize_kanban(rows):
             'stages': dict(Counter(r.get('stage') or '-' for r in applied)),
             'boards': dict(Counter(r.get('board') or 'default' for r in rows)),
             'family_default_applied': sum(r.get('family_default_applied') is True for r in applied),
+            'confidence_raised': sum(r.get('confidence_raised') is True for r in applied),
             'classifier_served': served_snapshots(rows, 'created'),
             'classifier_served_by_board': {b: served_snapshots([r for r in rows if (r.get('board') or 'default') == b], 'created')
                                            for b in sorted({r.get('board') or 'default' for r in rows})},
@@ -223,6 +226,7 @@ def main():
         kanban_rows = []
         errors.append({'kanban': type(exc).__name__})
     report['kanban'] = summarize_kanban(kanban_rows)
+    report['confidence_raised_total'] = report['confidence_raised'] + report['kanban']['confidence_raised']
     if args.rows:
         report['kanban_records'] = kanban_rows
     if args.rows:
@@ -248,6 +252,8 @@ def main():
         print('Routes per profile: ' + json.dumps(report['routes_by_profile'], ensure_ascii=False))
         print(f"Confidence median: {report['confidence_median']}; below 0.6: {report['confidence_below_0_6']}; "
               f"floor applied: {report['floor_applied']}")
+        print(f"Raised for low route confidence: {report['confidence_raised_total']} "
+              f"(chat {report['confidence_raised']}, Kanban {report['kanban']['confidence_raised']})")
         print('Policy revisions: ' + json.dumps(report['policy_revisions'], ensure_ascii=False))
         print(f"Model disagreements: {report['model_disagreements']}/{report['model_comparisons']}")
         print(f"Reasoning disagreements: {report['reasoning_disagreements']}/{report['reasoning_comparisons']}")

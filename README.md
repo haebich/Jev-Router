@@ -141,6 +141,14 @@ No task text.
 
 ## Changelog
 
+**2.5.0**
+- `route_min_confidence` setting (0–1, default `0` = off, unchanged behaviour and policy hash): a route
+  answer below it is routed one level stronger, within floor and ceiling. Global, per profile in the
+  policy file or in the profile settings.
+- Decisions record `confidence_raised`; `floor_applied` counts floor/ceiling bounds only. `report.py`
+  shows the number of raised decisions, `validate.py` the active threshold per profile.
+- Tests: `tests/test_route_confidence.py`.
+
 **2.4.0**
 - `classifier_model` setting (default `typesafe/jev-1.13`, unchanged): global, per profile in the policy
   file or in the profile settings; alias only, no date suffix. A change gives a new policy hash.
@@ -185,5 +193,6 @@ HERMES_SRC=... .../python tests/test_families_stages.py
 HERMES_SRC=... .../python tests/test_observe_chats.py
 HERMES_SRC=... .../python tests/test_summary_mode.py
 HERMES_SRC=... .../python tests/test_classifier_model.py
+HERMES_SRC=... .../python tests/test_route_confidence.py
 ```
 Real temporary Kanban DB, no network, no credentials.
